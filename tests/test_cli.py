@@ -1,5 +1,6 @@
 import io
 import json
+import sqlite3
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -15,9 +16,16 @@ class TestCli(unittest.TestCase):
         self.temp_dir = TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
         self.config_path = Path(self.temp_dir.name) / "services.json"
+        self.db_path = Path(self.temp_dir.name) / "heartbeat.db"
 
     def write_config(self, entries):
+        for index, entry in enumerate(entries, start=1):
+            if isinstance(entry, dict) and "key" not in entry:
+                entry["key"] = f"service-{index}"
         self.config_path.write_text(json.dumps(entries), encoding="utf-8")
+
+    def execute(self):
+        return run(self.config_path, self.db_path)
 
     @patch("src.cli.check_http")
     def test_checks_valid_services(self, mock_check):
@@ -29,7 +37,7 @@ class TestCli(unittest.TestCase):
         output = io.StringIO()
 
         with redirect_stdout(output):
-            exit_code = run(self.config_path)
+            exit_code = self.execute()
 
         self.assertEqual(exit_code, 0)
         self.assertEqual(mock_check.call_count, 2)
@@ -47,7 +55,7 @@ class TestCli(unittest.TestCase):
         errors = io.StringIO()
 
         with redirect_stdout(output), redirect_stderr(errors):
-            exit_code = run(self.config_path)
+            exit_code = self.execute()
 
         self.assertEqual(exit_code, 1)
         mock_check.assert_called_once()
@@ -64,7 +72,7 @@ class TestCli(unittest.TestCase):
         output = io.StringIO()
 
         with redirect_stdout(output):
-            exit_code = run(self.config_path)
+            exit_code = self.execute()
 
         self.assertEqual(exit_code, 1)
         self.assertIn("Moodle: NEEDS REVIEW | HTTP 403", output.getvalue())
@@ -84,7 +92,7 @@ class TestCli(unittest.TestCase):
         output = io.StringIO()
 
         with redirect_stdout(output):
-            exit_code = run(self.config_path)
+            exit_code = self.execute()
 
         self.assertEqual(exit_code, 1)
         self.assertIn("Library: NEEDS REVIEW | HTTP -", output.getvalue())
@@ -94,7 +102,7 @@ class TestCli(unittest.TestCase):
         errors = io.StringIO()
 
         with redirect_stderr(errors):
-            exit_code = run(self.config_path)
+            exit_code = self.execute()
 
         self.assertEqual(exit_code, 2)
         self.assertIn("Could not read", errors.getvalue())
@@ -104,7 +112,7 @@ class TestCli(unittest.TestCase):
         errors = io.StringIO()
 
         with redirect_stderr(errors):
-            exit_code = run(self.config_path)
+            exit_code = self.execute()
 
         self.assertEqual(exit_code, 2)
         self.assertIn("Invalid JSON", errors.getvalue())

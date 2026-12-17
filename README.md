@@ -13,7 +13,8 @@ from the starter example:
 cp services.example.json services.json
 ```
 
-Edit `services.json` to set the names and URLs you want to check, then run:
+Edit `services.json` to set the keys, names, and URLs you want to check,
+then run:
 
 ```bash
 python3 -m src.cli services.json
@@ -21,6 +22,11 @@ python3 -m src.cli services.json
 
 You can also inspect `services.lsu.example.json` for an LSU-focused example.
 Your local `services.json` is ignored by Git.
+
+Each entry needs a unique, stable `key`, for example `"lsu-moodle"`. If you
+already have a `services.json` from CP-005, add a `key` to every entry before
+running this version. Changing a name, URL, or check type under the same key
+preserves the Service ID. Changing the key creates a different Service.
 
 `CHECK PASSED` means HEARTBEAT received a 2xx HTTP response. `NEEDS REVIEW`
 means the request did not; it does not prove the service is unavailable to
@@ -41,8 +47,25 @@ From the project root:
 python3 -m unittest discover -s tests -v
 ```
 
-## Current scope
+## Saved history
 
-Each run performs one check per valid service. Results are printed to the
-terminal; check history and stable Service IDs across separate runs are not
-saved yet.
+Each run saves services and checks in `heartbeat.db` in the current working
+directory. The SQLite database is local and ignored by Git. Removing a key
+from the configuration stops future checks for that service while keeping its
+history. Restoring the same key resumes the same Service ID. Duplicate keys
+in one file are reported as invalid after the first valid entry; other entries
+continue. Existing check records are never edited.
+
+To inspect history, open `heartbeat.db` with a SQLite browser or the
+`sqlite3` command if installed. A useful query is:
+
+```sql
+SELECT s.service_key, s.name, h.checked_at, h.status_code, h.success
+FROM services AS s
+JOIN health_checks AS h ON h.service_id = s.id
+ORDER BY h.checked_at DESC;
+```
+
+`success` is stored as `1` for a passed check and `0` for a check needing
+review. A failed check does not by itself prove that the site is unavailable
+to users.

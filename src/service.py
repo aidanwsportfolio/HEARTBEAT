@@ -1,4 +1,4 @@
-from uuid import uuid4
+from uuid import UUID, uuid4
 from urllib.parse import urlsplit
 
 class Service:
@@ -7,6 +7,18 @@ class Service:
         self.name = name
         self.url = url
         self.check_type = check_type
+
+    @classmethod
+    def from_record(cls, service_id: str, name: str, url: str, check_type: str):
+        """Rebuild a Service saved by HEARTBEAT, preserving its identity."""
+        try:
+            if UUID(service_id).hex != service_id:
+                raise ValueError
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("Saved Service ID must be a UUID hex string.") from exc
+        service = cls(name, url, check_type)
+        service._id = service_id
+        return service
 
     @property
     def id(self) -> str:
