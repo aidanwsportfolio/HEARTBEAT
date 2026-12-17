@@ -1,0 +1,181 @@
+"""Local read-only browser view of saved HEARTBEAT observations."""
+
+import argparse
+import html
+import sqlite3
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit
+
+
+STYLE = """
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 1100px; margin: 2rem auto;
+       padding: 0 1rem; color: #172334; background: #f5f7fa; }
+h1, h2 { line-height: 1.2; } a { color: #174c85; }
+.panel { background: white; padding: 1.2rem; border-radius: .65rem;
+         margin: 1rem 0; box-shadow: 0 1px 5px #d9e0e8; }
+.scroll { overflow-x: auto; } table { border-collapse: collapse; width: 100%; }
+th, td { padding: .75rem; border-bottom: 1px solid #dce3eb; text-align: left; }
+.tag { padding: .2rem .55rem; border-radius: .3rem; background: #e5f4e9; }
+.inactive { background: #e8ebef; } .review { background: #fff1ca; }
+small, .muted { color: #536174; } .nowrap { white-space: nowrap; }
+"""
+
+
+def esc(value):
+    return html.escape(str(value), quote=True)
+
+
+def observation(row):
+    if row["checked_at"] is None:
+        return "Not checked yet", ""
+    if row["success"]:
+        return "CHECK PASSED", ""
+    if row["status_code"] == 403:
+        return "NEEDS REVIEW", "Request forbidden; availability for users is unknown."
+    if row["failure_reason"]:
+        return "NEEDS REVIEW", f"Reason: {row['failure_reason']}"
+    return "NEEDS REVIEW", ""
+
+
+def page(title, content):
+    return ("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{esc(title)} | HEARTBEAT</title><style>{STYLE}</style></head>"
+            f"<body><header><h1>HEARTBEAT</h1><p><a href='/'>All services</a></p></header>"
+            f"<main>{content}</main></body></html>")
+
+
+def overview(db):
+    rows = db.execute("""
+        SELECT s.*, h.checked_at, h.success, h.status_code, h.failure_reason
+        FROM services AS s
+        LEFT JOIN health_checks AS h ON h.id = (
+            SELECT id FROM health_checks WHERE service_id = s.id ORDER BY id DESC LIMIT 1
+        )
+        ORDER BY s.active DESC, s.name COLLATE NOCASE, s.service_key
+    """).fetchall()
+    if not rows:
+        return page("Services", "<section class='panel'><h2>No saved services yet</h2>"
+                    "<p>Add services to services.json and run "
+                    "<code>python3 -m src.cli services.json</code> first.</p></section>")
+
+    parts = ["<p>These are observations made by HEARTBEAT. NEEDS REVIEW does not "
+             "necessarily mean a service is unavailable to users.</p>"]
+    for active, heading in ((1, "Active services"), (0, "Inactive services")):
+        selected = [row for row in rows if row["active"] == active]
+        parts.append(f"<section class='panel'><h2>{heading}</h2>")
+        if not selected:
+            parts.append("<p class='muted'>None</p></section>")
+            continue
+        parts.append("<div class='scroll'><table><thead><tr><th>Service</th><th>State</th>"
+                     "<th>Latest check</th><th>HTTP / reason</th><th>Checked at (UTC)</th>"
+                     "</tr></thead><tbody>")
+        for row in selected:
+            result, note = observation(row)
+            state = "Active" if active else "Inactive"
+            status = f"HTTP {row['status_code']}" if row["status_code"] is not None else "HTTP —"
+            parts.append(
+                "<tr><td><a href='/service/" + quote(row["id"], safe="") + "'>" +
+                esc(row["name"]) + "</a><br><small>" + esc(row["service_key"]) + "</small></td>" +
+                f"<td><span class='tag {'inactive' if not active else ''}'>{state}</span></td>" +
+                f"<td><span class='tag {'review' if result == 'NEEDS REVIEW' else ''}'>" + esc(result) +
+                "</span></td><td>" + esc(status if row["checked_at"] else "—") +
+                ("<br><small>" + esc(note) + "</small>" if note else "") + "</td><td>" +
+                esc(row["checked_at"] or "—") + "</td></tr>"
+            )
+        parts.append("</tbody></table></div></section>")
+    parts.append("<p class='muted'>Inactive means the key is absent from the most recent "
+                 "fully valid configuration. Refresh after running the CLI to see new checks.</p>")
+    return page("Services", "".join(parts))
+
+
+def detail(db, service_id):
+    service = db.execute("SELECT * FROM services WHERE id = ?", (service_id,)).fetchone()
+    if service is None:
+        return None
+    checks = db.execute("""
+        SELECT checked_at, success, status_code, failure_reason
+        FROM health_checks WHERE service_id = ? ORDER BY id DESC LIMIT 20
+    """, (service_id,)).fetchall()
+    state = "Active" if service["active"] else "Inactive"
+    parts = ["<section class='panel'><h2>" + esc(service["name"]) + "</h2>" +
+             "<p><strong>State:</strong> " + state + " · <strong>Key:</strong> " +
+             esc(service["service_key"]) + "</p><p><strong>URL:</strong> " +
+             esc(service["url"]) + " · <strong>Check type:</strong> " +
+             esc(service["check_type"]) + "</p></section>" +
+             "<section class='panel'><h2>Last 20 checks</h2>"]
+    if not checks:
+        parts.append("<p>No checks recorded yet.</p>")
+    else:
+        parts.append("<div class='scroll'><table><thead><tr><th>Checked at (UTC)</th>"
+                     "<th>Observation</th><th>HTTP / reason</th></tr></thead><tbody>")
+        for check in checks:
+            result, note = observation(check)
+            status = f"HTTP {check['status_code']}" if check["status_code"] is not None else "HTTP —"
+            parts.append("<tr><td>" + esc(check["checked_at"]) + "</td><td>" + esc(result) +
+                         "</td><td>" + esc(status) +
+                         ("<br><small>" + esc(note) + "</small>" if note else "") + "</td></tr>")
+        parts.append("</tbody></table></div>")
+    parts.append("</section><p class='muted'>A check needing review does not by itself "
+                 "establish public availability.</p>")
+    return page(service["name"], "".join(parts))
+
+
+def make_handler(db_path):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = urlsplit(self.path).path
+            try:
+                if db_path.exists():
+                    # mode=ro prevents this page from changing check history.
+                    with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                        db.row_factory = sqlite3.Row
+                        if path == "/":
+                            body = overview(db)
+                        elif path.startswith("/service/"):
+                            body = detail(db, unquote(path[len("/service/"):]))
+                        else:
+                            body = None
+                elif path == "/":
+                    body = page("Services", "<section class='panel'><h2>No database yet</h2>"
+                                "<p>Run <code>python3 -m src.cli services.json</code> "
+                                "to create heartbeat.db, then refresh.</p></section>")
+                else:
+                    body = None
+            except sqlite3.Error:
+                body = page("Database error", "<section class='panel'><h2>Cannot read database</h2>"
+                            "<p>Check that heartbeat.db is a HEARTBEAT database.</p></section>")
+                status = 500
+            else:
+                status = 200 if body is not None else 404
+            if body is None:
+                body = page("Not found", "<section class='panel'><h2>Not found</h2></section>")
+            data = body.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+            self.end_headers()
+            self.wfile.write(data)
+
+    return Handler
+
+
+def main():
+    parser = argparse.ArgumentParser(description="View local HEARTBEAT history in a browser.")
+    parser.add_argument("--db", type=Path, default=Path("heartbeat.db"))
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    with ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.db)) as server:
+        print(f"Open http://127.0.0.1:{server.server_port}/ (Ctrl+C to stop)", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()

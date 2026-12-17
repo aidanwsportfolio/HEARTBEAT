@@ -69,3 +69,27 @@ ORDER BY h.checked_at DESC;
 `success` is stored as `1` for a passed check and `0` for a check needing
 review. A failed check does not by itself prove that the site is unavailable
 to users.
+
+## View history in your browser
+
+From the project root, start the local, read-only dashboard:
+
+```bash
+python3 -m src.dashboard
+```
+
+Open `http://127.0.0.1:8765/` in your browser. If you run Python in WSL,
+open that address in your Windows browser. Press Ctrl+C in the terminal to stop
+the dashboard. Refresh the page after running the CLI to see new observations.
+The dashboard reads `heartbeat.db` in the current working directory. It lists
+active and inactive saved services and shows the latest 20 checks for each
+service. It does not run checks or edit the database.
+
+An active service has a key in the most recent fully valid configuration.
+Removing a key from a valid configuration makes the service inactive while
+keeping its history. If the configuration contains any invalid entry, the CLI
+still checks valid entries but does not change existing active/inactive states.
+An unreadable or malformed file changes no active states. An empty valid list
+makes all saved services inactive. Existing CP-006 databases gain the active
+column automatically on the next CLI run; until then, the dashboard may show
+a database error for that older schema.
