@@ -6,3 +6,7 @@ venv/
 .idea/
 .vscode/
 services.json
+heartbeat.db
+heartbeat.db-journal
+heartbeat.db-wal
+heartbeat.db-shm

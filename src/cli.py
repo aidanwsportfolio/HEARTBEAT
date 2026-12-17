@@ -2,12 +2,14 @@ import argparse
 import json
 import sys
 from pathlib import Path
+import sqlite3
 
 from src.http_checker import check_http
 from src.service import Service
+from src.storage import open_database, save_check, save_service
 
 
-def run(config_path: Path) -> int:
+def run(config_path: Path, db_path: Path = Path("heartbeat.db")) -> int:
     try:
         with config_path.open(encoding="utf-8") as config_file:
             entries = json.load(config_file)
@@ -25,31 +27,47 @@ def run(config_path: Path) -> int:
     has_invalid_entry = False
     has_failed_check = False
 
-    for position, entry in enumerate(entries, start=1):
-        try:
-            if not isinstance(entry, dict):
-                raise ValueError("Expected an object with name, url, and check_type.")
-            service = Service(**entry)
-        except (TypeError, ValueError) as exc:
-            print(f"Entry {position} is invalid: {exc}", file=sys.stderr)
-            has_invalid_entry = True
-            continue
+    seen_keys = set()
+    try:
+        with open_database(db_path) as database:
+            for position, entry in enumerate(entries, start=1):
+                try:
+                    if not isinstance(entry, dict):
+                        raise ValueError("Expected an object with key, name, url, and check_type.")
+                    if set(entry) != {"key", "name", "url", "check_type"}:
+                        raise ValueError("Expected exactly key, name, url, and check_type.")
+                    key = entry["key"]
+                    if not isinstance(key, str) or not key.strip() or key != key.strip():
+                        raise ValueError("key must be a non-empty string without surrounding spaces.")
+                    if key in seen_keys:
+                        raise ValueError(f"Duplicate key: {key}.")
+                    service = Service(entry["name"], entry["url"], entry["check_type"])
+                except (TypeError, ValueError) as exc:
+                    print(f"Entry {position} is invalid: {exc}", file=sys.stderr)
+                    has_invalid_entry = True
+                    continue
 
-        check = check_http(service)
-        result = "CHECK PASSED" if check.success else "NEEDS REVIEW"
-        if not check.success:
-            has_failed_check = True
+                seen_keys.add(key)
+                service = save_service(database, key, service)
+                check = check_http(service)
+                save_check(database, check)
+                result = "CHECK PASSED" if check.success else "NEEDS REVIEW"
+                if not check.success:
+                    has_failed_check = True
 
-        status = check.status_code if check.status_code is not None else "-"
-        print(
-            f"{service.name}: {result} | "
-            f"HTTP {status} | "
-            f"checked {check.checked_at.isoformat()}"
-        )
-        if check.failure_reason is not None:
-            print(f"  Reason: {check.failure_reason}")
-        elif check.status_code == 403:
-            print("  Request forbidden; availability for users is unknown.")
+                status = check.status_code if check.status_code is not None else "-"
+                print(
+                    f"{service.name}: {result} | "
+                    f"HTTP {status} | "
+                    f"checked {check.checked_at.isoformat()}"
+                )
+                if check.failure_reason is not None:
+                    print(f"  Reason: {check.failure_reason}")
+                elif check.status_code == 403:
+                    print("  Request forbidden; availability for users is unknown.")
+    except sqlite3.Error as exc:
+        print(f"Could not access database {db_path}: {exc}", file=sys.stderr)
+        return 2
 
     return 1 if has_invalid_entry or has_failed_check else 0
 
