@@ -1,10 +1,12 @@
 import argparse
 import json
+import logging
 import sys
 from pathlib import Path
 import sqlite3
 
 from src.http_checker import check_http
+from src.observability import log_event
 from src.service import Service
 from src.storage import open_database, reconcile_active, save_check, save_service
 
@@ -15,13 +17,16 @@ def run(config_path: Path, db_path: Path = Path("heartbeat.db")) -> int:
             entries = json.load(config_file)
     except OSError as exc:
         print(f"Could not read {config_path}: {exc}", file=sys.stderr)
+        log_event("configuration_error", level=logging.ERROR, category="read")
         return 2
     except json.JSONDecodeError as exc:
         print(f"Invalid JSON in {config_path}: {exc}", file=sys.stderr)
+        log_event("configuration_error", level=logging.ERROR, category="json")
         return 2
 
     if not isinstance(entries, list):
         print("Configuration must be a JSON list of services.", file=sys.stderr)
+        log_event("configuration_error", level=logging.ERROR, category="shape")
         return 2
 
     has_invalid_entry = False
@@ -43,6 +48,8 @@ def run(config_path: Path, db_path: Path = Path("heartbeat.db")) -> int:
             service = Service(entry["name"], entry["url"], entry["check_type"])
         except (TypeError, ValueError) as exc:
             print(f"Entry {position} is invalid: {exc}", file=sys.stderr)
+            log_event("configuration_error", level=logging.WARNING,
+                      category="entry", entry_index=position)
             has_invalid_entry = True
             continue
         seen_keys.add(key)
@@ -56,6 +63,9 @@ def run(config_path: Path, db_path: Path = Path("heartbeat.db")) -> int:
                 service = save_service(database, key, service)
                 check = check_http(service)
                 save_check(database, check)
+                log_event("check_recorded", service_id=service.id,
+                          success=check.success, status_code=check.status_code,
+                          failure_reason=check.failure_reason)
                 result = "CHECK PASSED" if check.success else "NEEDS REVIEW"
                 if not check.success:
                     has_failed_check = True
@@ -74,6 +84,7 @@ def run(config_path: Path, db_path: Path = Path("heartbeat.db")) -> int:
                     print("  Check needs review; availability for users is unknown.")
     except sqlite3.Error as exc:
         print(f"Could not access database {db_path}: {exc}", file=sys.stderr)
+        log_event("storage_error", level=logging.ERROR, category="database")
         return 2
 
     return 1 if has_invalid_entry or has_failed_check else 0

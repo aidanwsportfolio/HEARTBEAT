@@ -162,3 +162,23 @@ describes whether HEARTBEAT received a 2xx response; it does not establish
 public availability. Each successful API response includes an `interpretation`
 note to make this distinction clear to clients. The server listens only on `127.0.0.1` and the API
 cannot create checks or modify saved records.
+
+## Read local event logs
+
+HEARTBEAT writes structured event logs to stderr as one JSON object per line.
+These logs describe what the program did; `heartbeat.db` remains the saved
+source of Service configuration and immutable check history. For example:
+
+```json
+{"timestamp":"2026-12-24T12:00:00+00:00","level":"INFO","event":"check_recorded","service_id":"example-id","success":false,"status_code":403,"failure_reason":null}
+```
+
+CLI output for people still appears on stdout. The logs cover saved checks,
+configuration errors, scheduler starts and finishes, and local HTTP responses
+and database errors. They use Service IDs and selected outcome fields. Routine
+event logs omit service URLs, raw request paths and query strings, and raw
+exception details. Existing human-readable error messages may appear on stderr
+alongside the JSON lines; select lines beginning with `{` if parsing that
+stream. Run the CLI, scheduler, or dashboard from a terminal or PyCharm to see
+the events. A log entry reporting a failed check still does not confirm public
+unavailability.
