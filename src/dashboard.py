@@ -4,6 +4,7 @@ import argparse
 import html
 import sqlite3
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
@@ -91,10 +92,43 @@ def overview(db):
     return page("Services", "".join(parts))
 
 
-def detail(db, service_id):
+def seven_day_summary(db, service_id, now):
+    """Count recorded outcomes in the preceding 168 hours, using UTC instants."""
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("now must include a timezone")
+    end = now.astimezone(timezone.utc)
+    start = end - timedelta(days=7)
+    bounds = (service_id, start.isoformat(), end.isoformat())
+    window = "service_id = ? AND julianday(checked_at) >= julianday(?) AND julianday(checked_at) <= julianday(?)"
+    totals = db.execute(f"""
+        SELECT COUNT(*) AS total,
+               COALESCE(SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END), 0) AS passed,
+               COALESCE(SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END), 0) AS review,
+               COALESCE(SUM(CASE WHEN status_code = 403 THEN 1 ELSE 0 END), 0) AS forbidden
+        FROM health_checks WHERE {window}
+    """, bounds).fetchone()
+    daily = db.execute(f"""
+        SELECT date(checked_at) AS day,
+               COUNT(*) AS total,
+               SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END) AS passed,
+               SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END) AS review,
+               SUM(CASE WHEN status_code = 403 THEN 1 ELSE 0 END) AS forbidden
+        FROM health_checks WHERE {window}
+        GROUP BY date(checked_at) ORDER BY day DESC
+    """, bounds).fetchall()
+    latest = db.execute(f"""
+        SELECT checked_at FROM health_checks WHERE {window}
+        ORDER BY julianday(checked_at) DESC, id DESC LIMIT 1
+    """, bounds).fetchone()
+    return totals, daily, latest["checked_at"] if latest else None
+
+
+def detail(db, service_id, now=None):
     service = db.execute("SELECT * FROM services WHERE id = ?", (service_id,)).fetchone()
     if service is None:
         return None
+    now = now or datetime.now(timezone.utc)
+    totals, daily, latest_in_window = seven_day_summary(db, service_id, now)
     checks = db.execute("""
         SELECT checked_at, success, status_code, failure_reason
         FROM health_checks WHERE service_id = ? ORDER BY id DESC LIMIT 20
@@ -105,7 +139,36 @@ def detail(db, service_id):
              esc(service["service_key"]) + "</p><p><strong>URL:</strong> " +
              esc(service["url"]) + " · <strong>Check type:</strong> " +
              esc(service["check_type"]) + "</p></section>" +
-             "<section class='panel'><h2>Last 20 checks</h2>"]
+             "<section class='panel'><h2>Last 7 days of observations</h2>" +
+             "<p class='muted'>Rolling 168 hours ending now (UTC). Counts describe HEARTBEAT checks, "
+             "not service uptime.</p>"]
+    if totals["total"] == 0:
+        parts.append("<p>No checks in the past 7 days.</p>")
+    else:
+        parts.append("<p><strong>Total checks:</strong> " + str(totals["total"]) +
+                     " · <strong>CHECK PASSED:</strong> " + str(totals["passed"]) +
+                     " · <span class='tag review'><strong>NEEDS REVIEW:</strong> " +
+                     str(totals["review"]) + "</span>" +
+                     " · <span class='tag review'><strong>HTTP 403:</strong> " +
+                     str(totals["forbidden"]) + "</span>" +
+                     "</p><p><strong>Latest check in this window:</strong> " +
+                     esc(latest_in_window) + "</p>")
+        parts.append("<div class='scroll'><table><thead><tr><th>UTC date</th>"
+                     "<th>Total checks</th><th>CHECK PASSED</th><th>NEEDS REVIEW</th>"
+                     "<th>HTTP 403</th></tr></thead><tbody>")
+        by_day = {row["day"]: row for row in daily}
+        first_date = (now.astimezone(timezone.utc) - timedelta(days=7)).date()
+        last_date = now.astimezone(timezone.utc).date()
+        for offset in range((last_date - first_date).days, -1, -1):
+            day = (first_date + timedelta(days=offset)).isoformat()
+            counts = by_day.get(day)
+            parts.append("<tr><td>" + day + "</td>" + "".join(
+                "<td>" + str(counts[field] if counts else 0) + "</td>"
+                for field in ("total", "passed", "review", "forbidden")
+            ) + "</tr>")
+        parts.append("</tbody></table></div><p class='muted'>The first and last UTC dates "
+                     "may contain partial days.</p>")
+    parts.append("</section><section class='panel'><h2>Last 20 checks</h2>")
     if not checks:
         parts.append("<p>No checks recorded yet.</p>")
     else:
