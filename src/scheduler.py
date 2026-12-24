@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from src.cli import run
+from src.observability import log_event
 
 
 def schedule(config_path: Path, interval_minutes: int = 15,
@@ -18,12 +19,16 @@ def schedule(config_path: Path, interval_minutes: int = 15,
           "Press Ctrl+C to stop.", flush=True)
     try:
         while True:
+            log_event("scheduler_run_started", interval_minutes=interval_minutes)
             print(f"Starting checks at {datetime.now(timezone.utc).isoformat()}", flush=True)
             result = run(config_path, db_path)
+            log_event("scheduler_run_finished", exit_code=result,
+                      interval_minutes=interval_minutes)
             print(f"Run finished with exit code {result}. "
                   f"Next run starts {interval_minutes} minutes from now.", flush=True)
             time.sleep(interval_minutes * 60)
     except KeyboardInterrupt:
+        log_event("scheduler_stopped")
         print("Scheduler stopped.", flush=True)
 
 

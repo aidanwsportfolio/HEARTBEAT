@@ -3,12 +3,15 @@
 import argparse
 import html
 import json
+import logging
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
+
+from src.observability import log_event
 
 
 STYLE = """
@@ -237,6 +240,16 @@ def detail(db, service_id, now=None):
 
 def make_handler(db_path):
     class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            # The built-in access log includes the raw URL and query string.
+            pass
+
+        def send_response(self, code, message=None):
+            route = "api" if urlsplit(self.path).path.startswith("/api/") else "dashboard"
+            log_event("http_request", level=logging.ERROR if code >= 500 else logging.INFO,
+                      route=route, status_code=code)
+            super().send_response(code, message)
+
         def do_GET(self):
             parsed = urlsplit(self.path)
             path = parsed.path
@@ -246,6 +259,7 @@ def make_handler(db_path):
 
                 try:
                     if not db_path.exists():
+                        log_event("api_error", level=logging.ERROR, category="database_missing")
                         status, body = 503, {"error": "No database yet. Run the CLI first."}
                     else:
                         with closing(sqlite3.connect(
@@ -255,6 +269,7 @@ def make_handler(db_path):
                             status, body = route(db, path, parse_qs(
                                 parsed.query, keep_blank_values=True))
                 except sqlite3.Error:
+                    log_event("api_error", level=logging.ERROR, category="database_read")
                     status, body = 500, {"error": "Cannot read HEARTBEAT database."}
                 data = json.dumps(body).encode("utf-8")
                 self.send_response(status)
@@ -282,6 +297,7 @@ def make_handler(db_path):
                 else:
                     body = None
             except sqlite3.Error:
+                log_event("dashboard_error", level=logging.ERROR, category="database_read")
                 body = page("Database error", "<section class='panel'><h2>Cannot read database</h2>"
                             "<p>Check that heartbeat.db is a HEARTBEAT database.</p></section>")
                 status = 500
