@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from threading import Thread
@@ -20,7 +21,7 @@ class TestDashboard(unittest.TestCase):
             pass
 
     def view(self, render, *args):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db:
             db.row_factory = sqlite3.Row
             return render(db, *args)
 
@@ -29,7 +30,7 @@ class TestDashboard(unittest.TestCase):
         self.assertIsNone(self.view(detail, "missing"))
 
     def test_inactive_service_and_failure_context_are_visible(self):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("INSERT INTO services VALUES (?, ?, ?, ?, ?, ?)",
                        ("abc", "lsu-moodle", "Moodle", "https://example.org", "http", 0))
             db.execute("INSERT INTO health_checks "
@@ -41,7 +42,7 @@ class TestDashboard(unittest.TestCase):
         self.assertIn("2026-12-17T12:00:00+00:00", self.view(detail, "abc"))
 
     def test_escapes_saved_content(self):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("INSERT INTO services VALUES (?, ?, ?, ?, ?, ?)",
                        ("abc", "key", "<script>alert(1)</script>",
                         "https://example.org", "http", 1))
@@ -49,7 +50,7 @@ class TestDashboard(unittest.TestCase):
         self.assertNotIn("<script>", self.view(detail, "abc"))
 
     def test_only_latest_twenty_checks_on_detail(self):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("INSERT INTO services VALUES (?, ?, ?, ?, ?, ?)",
                        ("abc", "key", "Example", "https://example.org", "http", 1))
             db.executemany("INSERT INTO health_checks "
@@ -74,7 +75,7 @@ class TestDashboard(unittest.TestCase):
             "SELECT COUNT(*) FROM health_checks").fetchone()[0]), 0)
 
     def test_seven_day_summary_counts_observations_across_utc_dates(self):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("INSERT INTO services VALUES (?, ?, ?, ?, ?, ?)",
                        ("abc", "example", "Example", "https://example.org", "http", 1))
             db.executemany("INSERT INTO health_checks "
@@ -100,7 +101,7 @@ class TestDashboard(unittest.TestCase):
         self.assertIn("Last 20 checks", page)
 
     def test_old_history_stays_visible_when_window_is_empty(self):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("INSERT INTO services VALUES (?, ?, ?, ?, ?, ?)",
                        ("abc", "example", "Example", "https://example.org", "http", 1))
             db.execute("INSERT INTO health_checks "

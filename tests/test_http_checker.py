@@ -1,4 +1,5 @@
 import unittest
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
 from unittest.mock import patch
@@ -25,11 +26,9 @@ class TestHttpChecker(unittest.TestCase):
 
     @patch("src.http_checker.urlopen")
     def test_http_error_keeps_status_code(self, mock_urlopen):
-        mock_urlopen.side_effect = HTTPError(
-            self.service.url, 404, "Not Found", {}, None
-        )
-
-        check = check_http(self.service)
+        with closing(HTTPError(self.service.url, 404, "Not Found", {}, None)) as error:
+            mock_urlopen.side_effect = error
+            check = check_http(self.service)
 
         self.assertFalse(check.success)
         self.assertEqual(check.status_code, 404)

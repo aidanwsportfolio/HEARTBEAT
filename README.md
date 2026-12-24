@@ -101,3 +101,28 @@ and last calendar dates may be partial because the window is exactly 168
 hours. Older checks remain in the history list but do not count toward the
 summary. These counts describe observed requests, not uptime or confirmed
 public availability.
+
+## Run checks on a schedule
+
+From the project root, start a local scheduler:
+
+```bash
+python3 -m src.scheduler services.json
+```
+
+It runs one check per valid configured service immediately, then waits 15
+minutes after the run finishes before checking again. To use a longer wait:
+
+```bash
+python3 -m src.scheduler services.json --interval-minutes 60
+```
+
+The minimum interval is 15 minutes. The scheduler uses the existing CLI, so
+it reloads `services.json` each run, saves observations in `heartbeat.db`, and
+continues after a run that exits with code `1` or `2`. A bad configuration
+is still reported by the CLI. Checks run sequentially and cannot overlap
+within one scheduler process. Keep the terminal open and press Ctrl+C to stop.
+When the terminal process stops or the laptop sleeps, checks pause; missed
+checks are not invented or replayed. Avoid running the scheduler and manual
+CLI checks simultaneously if you want a predictable check count. The
+dashboard stays read-only; refresh it to see newer observations.

@@ -2,7 +2,7 @@ import io
 import json
 import sqlite3
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -24,11 +24,11 @@ class TestPersistence(unittest.TestCase):
         self.config.write_text(json.dumps(entries), encoding="utf-8")
 
     def rows(self, query):
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection:
             return connection.execute(query).fetchall()
 
     def test_existing_cp006_database_gets_active_column(self):
-        with sqlite3.connect(self.database) as db:
+        with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("CREATE TABLE services (id TEXT PRIMARY KEY, service_key TEXT UNIQUE, "
                        "name TEXT, url TEXT, check_type TEXT)")
             db.execute("INSERT INTO services VALUES ('abc', 'example', 'Example', "
