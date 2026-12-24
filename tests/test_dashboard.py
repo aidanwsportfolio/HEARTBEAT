@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from threading import Thread
 from urllib.request import urlopen
@@ -6,7 +7,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from src.dashboard import detail, make_handler, overview
+from src.dashboard import detail, make_handler, overview, seven_day_summary
 from src.storage import open_database
 
 
@@ -71,6 +72,43 @@ class TestDashboard(unittest.TestCase):
                 thread.join()
         self.assertEqual(self.view(lambda db: db.execute(
             "SELECT COUNT(*) FROM health_checks").fetchone()[0]), 0)
+
+    def test_seven_day_summary_counts_observations_across_utc_dates(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO services VALUES (?, ?, ?, ?, ?, ?)",
+                       ("abc", "example", "Example", "https://example.org", "http", 1))
+            db.executemany("INSERT INTO health_checks "
+                           "(service_id, checked_at, success, status_code, failure_reason) "
+                           "VALUES ('abc', ?, ?, ?, ?)", [
+                               ("2026-12-17T11:59:59+00:00", 1, 200, None),
+                               ("2026-12-17T12:00:00+00:00", 1, 200, None),
+                               ("2026-12-22T22:30:00-05:00", 0, 403, None),
+                               ("2026-12-24T11:00:00+00:00", 0, None, "timeout"),
+                               ("2026-12-24T12:00:01+00:00", 1, 200, None),
+                           ])
+        now = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
+        totals, daily, latest = self.view(seven_day_summary, "abc", now)
+        self.assertEqual(tuple(totals), (3, 1, 2, 1))
+        self.assertEqual([row["day"] for row in daily],
+                         ["2026-12-24", "2026-12-23", "2026-12-17"])
+        self.assertEqual(latest, "2026-12-24T11:00:00+00:00")
+        page = self.view(detail, "abc", now)
+        self.assertIn("Last 7 days of observations", page)
+        self.assertIn("Total checks:</strong> 3", page)
+        self.assertIn("2026-12-18</td><td>0</td>", page)
+        self.assertIn("not service uptime", page)
+        self.assertIn("Last 20 checks", page)
+
+    def test_old_history_stays_visible_when_window_is_empty(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO services VALUES (?, ?, ?, ?, ?, ?)",
+                       ("abc", "example", "Example", "https://example.org", "http", 1))
+            db.execute("INSERT INTO health_checks "
+                       "(service_id, checked_at, success, status_code) "
+                       "VALUES ('abc', '2026-12-01T12:00:00+00:00', 1, 200)")
+        page = self.view(detail, "abc", datetime(2026, 12, 24, tzinfo=timezone.utc))
+        self.assertIn("No checks in the past 7 days", page)
+        self.assertIn("2026-12-01T12:00:00+00:00", page)
 
 
 if __name__ == "__main__":

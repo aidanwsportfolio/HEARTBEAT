@@ -93,3 +93,11 @@ An unreadable or malformed file changes no active states. An empty valid list
 makes all saved services inactive. Existing CP-006 databases gain the active
 column automatically on the next CLI run; until then, the dashboard may show
 a database error for that older schema.
+
+Each service detail page also summarizes the preceding seven 24-hour periods:
+total checks, CHECK PASSED, NEEDS REVIEW, HTTP 403, and the latest check in
+that window. A UTC day-by-day table includes dates with zero checks. The first
+and last calendar dates may be partial because the window is exactly 168
+hours. Older checks remain in the history list but do not count toward the
+summary. These counts describe observed requests, not uptime or confirmed
+public availability.
