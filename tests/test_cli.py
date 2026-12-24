@@ -97,6 +97,7 @@ class TestCli(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertIn("Library: NEEDS REVIEW | HTTP -", output.getvalue())
         self.assertIn("Reason: timeout", output.getvalue())
+        self.assertIn("availability for users is unknown", output.getvalue())
 
     def test_missing_file_reports_error(self):
         errors = io.StringIO()

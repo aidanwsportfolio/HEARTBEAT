@@ -28,6 +28,8 @@ the monitoring workflow.
 
 - JSON includes stable IDs, configuration, active state, latest observation,
   and current attention evidence where applicable.
+- API results explain that a failed check or attention signal does not establish
+  public unavailability; CLI failure output communicates the same distinction.
 - Check history is returned newest first, with a bounded result count.
 - Unknown service IDs return 404; invalid limits return 400.
 - A missing database returns a JSON error without creating a database.

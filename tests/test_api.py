@@ -48,7 +48,9 @@ class TestApi(unittest.TestCase):
 
     def test_empty_list_and_missing_database(self):
         status, mime, body = self.get("/api/v1/services")
-        self.assertEqual((status, body), (200, {"services": []}))
+        self.assertEqual(status, 200)
+        self.assertEqual(body["services"], [])
+        self.assertIn("does not establish public unavailability", body["interpretation"])
         self.assertIn("application/json", mime)
         self.path.unlink()
         self.assertEqual(self.get("/api/v1/services")[0], 503)
@@ -62,8 +64,11 @@ class TestApi(unittest.TestCase):
         self.assertFalse(service["active"])
         self.assertFalse(service["latest_check"]["success"])
         self.assertEqual(service["attention"]["label"], "Repeated request refusal")
+        self.assertIn("does not establish public unavailability", body["interpretation"])
         self.assertEqual(len(service["attention"]["evidence"]), 3)
         self.assertEqual(self.get("/api/v1/services/abc")[2]["service"], service)
+        self.assertIn("does not establish public unavailability",
+                      self.get("/api/v1/services/abc")[2]["interpretation"])
 
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("INSERT INTO health_checks "
@@ -76,6 +81,7 @@ class TestApi(unittest.TestCase):
         status, _, body = self.get("/api/v1/services/abc/checks?limit=2")
         self.assertEqual(status, 200)
         self.assertEqual(body["service_id"], "abc")
+        self.assertIn("does not establish public unavailability", body["interpretation"])
         self.assertEqual([row["id"] for row in body["checks"]], [3, 2])
         self.assertEqual(body["checks"][0]["status_code"], 403)
         self.assertEqual(len(self.get("/api/v1/services/abc/checks")[2]["checks"]), 3)

@@ -4,6 +4,11 @@ import re
 
 from src.dashboard import attention_signal
 
+INTERPRETATION = (
+    "Results describe HEARTBEAT's requests. A check needing review or an "
+    "attention signal does not establish public unavailability."
+)
+
 
 def signal_json(db, service_id):
     signal = attention_signal(db, service_id)
@@ -42,7 +47,8 @@ def route(db, path, query):
             SELECT * FROM services
             ORDER BY active DESC, name COLLATE NOCASE, service_key
         """).fetchall()
-        return 200, {"services": [service_json(db, row) for row in rows]}
+        return 200, {"interpretation": INTERPRETATION,
+                     "services": [service_json(db, row) for row in rows]}
 
     match = re.fullmatch(r"/api/v1/services/([^/]+)(/checks)?", path)
     if match is None:
@@ -66,5 +72,7 @@ def route(db, path, query):
         rows = db.execute("""
             SELECT * FROM health_checks WHERE service_id = ? ORDER BY id DESC LIMIT ?
         """, (service_id, limit)).fetchall()
-        return 200, {"service_id": service_id, "checks": [check_json(row) for row in rows]}
-    return 200, {"service": service_json(db, service)}
+        return 200, {"interpretation": INTERPRETATION, "service_id": service_id,
+                     "checks": [check_json(row) for row in rows]}
+    return 200, {"interpretation": INTERPRETATION,
+                 "service": service_json(db, service)}

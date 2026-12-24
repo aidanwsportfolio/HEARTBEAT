@@ -159,5 +159,6 @@ The local dashboard server also exposes a read-only API. Start it with
 Responses use JSON. An unknown Service returns HTTP 404, an invalid query
 returns HTTP 400, and a missing database returns HTTP 503. Check `success`
 describes whether HEARTBEAT received a 2xx response; it does not establish
-public availability. The server listens only on `127.0.0.1` and the API
+public availability. Each successful API response includes an `interpretation`
+note to make this distinction clear to clients. The server listens only on `127.0.0.1` and the API
 cannot create checks or modify saved records.
