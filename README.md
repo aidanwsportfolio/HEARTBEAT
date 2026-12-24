@@ -47,6 +47,11 @@ From the project root:
 python3 -m unittest discover -s tests -v
 ```
 
+GitHub Actions also runs this suite on pull requests and pushes to `main`,
+using Python 3.10 and 3.14 on Ubuntu. Open a PR's **Checks** tab to inspect
+the two jobs and any failing test traceback. CI verifies code changes in a
+fresh environment; it does not monitor live services or deploy HEARTBEAT.
+
 ## Saved history
 
 Each run saves services and checks in `heartbeat.db` in the current working
