@@ -70,6 +70,8 @@ def run(config_path: Path, db_path: Path = Path("heartbeat.db")) -> int:
                     print(f"  Reason: {check.failure_reason}")
                 elif check.status_code == 403:
                     print("  Request forbidden; availability for users is unknown.")
+                if not check.success and check.status_code != 403:
+                    print("  Check needs review; availability for users is unknown.")
     except sqlite3.Error as exc:
         print(f"Could not access database {db_path}: {exc}", file=sys.stderr)
         return 2

@@ -143,3 +143,22 @@ example, HTTP 403 means HEARTBEAT's request was refused, which may reflect
 access rules; it does not prove that public users cannot reach the Service.
 Check timestamps before acting on old observations, and refresh the browser
 after the scheduler records new checks.
+
+## Read saved data as JSON
+
+The local dashboard server also exposes a read-only API. Start it with
+`python3 -m src.dashboard`, then open:
+
+- `http://127.0.0.1:8765/api/v1/services` for all saved services, including
+  inactive ones, their latest check, and any attention signal.
+- `http://127.0.0.1:8765/api/v1/services/{id}` for one Service. Replace `{id}`
+  with the stable ID returned by the list endpoint.
+- `http://127.0.0.1:8765/api/v1/services/{id}/checks?limit=20` for its most
+  recent checks. The default limit is 20; allowed values are 1 through 100.
+
+Responses use JSON. An unknown Service returns HTTP 404, an invalid query
+returns HTTP 400, and a missing database returns HTTP 503. Check `success`
+describes whether HEARTBEAT received a 2xx response; it does not establish
+public availability. Each successful API response includes an `interpretation`
+note to make this distinction clear to clients. The server listens only on `127.0.0.1` and the API
+cannot create checks or modify saved records.
