@@ -27,6 +27,17 @@ class TestPersistence(unittest.TestCase):
         with sqlite3.connect(self.database) as connection:
             return connection.execute(query).fetchall()
 
+    def test_existing_cp006_database_gets_active_column(self):
+        with sqlite3.connect(self.database) as db:
+            db.execute("CREATE TABLE services (id TEXT PRIMARY KEY, service_key TEXT UNIQUE, "
+                       "name TEXT, url TEXT, check_type TEXT)")
+            db.execute("INSERT INTO services VALUES ('abc', 'example', 'Example', "
+                       "'https://example.org', 'http')")
+        from src.storage import open_database
+        with open_database(self.database):
+            pass
+        self.assertEqual(self.rows("SELECT active FROM services"), [(1,)])
+
     @patch("src.cli.check_http")
     def test_reuses_identity_updates_configuration_and_appends_history(self, mock_check):
         mock_check.side_effect = lambda service: HealthCheck(service.id, True, 200)
@@ -79,6 +90,48 @@ class TestPersistence(unittest.TestCase):
         with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
             self.assertEqual(run(self.config, self.database), 1)
         mock_check.assert_called_once()
+
+    @patch("src.cli.check_http")
+    def test_active_state_changes_only_with_valid_configuration(self, mock_check):
+        mock_check.side_effect = lambda service: HealthCheck(service.id, True, 200)
+        other = dict(self.entry, key="library", name="Library")
+        self.write([self.entry, other])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(run(self.config, self.database), 0)
+
+        self.write([self.entry, dict(other, name="")])
+        with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            self.assertEqual(run(self.config, self.database), 1)
+        self.assertEqual(self.rows("SELECT service_key, active FROM services ORDER BY service_key"),
+                         [("library", 1), ("lsu-moodle", 1)])
+
+        self.write([self.entry])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(run(self.config, self.database), 0)
+        self.assertEqual(self.rows("SELECT service_key, active FROM services ORDER BY service_key"),
+                         [("library", 0), ("lsu-moodle", 1)])
+
+        self.write([])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(run(self.config, self.database), 0)
+        self.assertEqual(self.rows("SELECT DISTINCT active FROM services"), [(0,)])
+
+        self.write([other])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(run(self.config, self.database), 0)
+        self.assertEqual(self.rows("SELECT service_key, active FROM services ORDER BY service_key"),
+                         [("library", 1), ("lsu-moodle", 0)])
+
+    @patch("src.cli.check_http")
+    def test_unreadable_configuration_preserves_active_state(self, mock_check):
+        mock_check.side_effect = lambda service: HealthCheck(service.id, True, 200)
+        self.write([self.entry])
+        with redirect_stdout(io.StringIO()):
+            run(self.config, self.database)
+        self.config.write_text("{broken", encoding="utf-8")
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(run(self.config, self.database), 2)
+        self.assertEqual(self.rows("SELECT active FROM services"), [(1,)])
 
 
 if __name__ == "__main__":

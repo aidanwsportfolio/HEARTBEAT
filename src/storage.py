@@ -19,7 +19,8 @@ def open_database(path: Path):
                 service_key TEXT NOT NULL UNIQUE,
                 name TEXT NOT NULL,
                 url TEXT NOT NULL,
-                check_type TEXT NOT NULL
+                check_type TEXT NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1
             );
             CREATE TABLE IF NOT EXISTS health_checks (
                 id INTEGER PRIMARY KEY,
@@ -32,6 +33,13 @@ def open_database(path: Path):
             CREATE INDEX IF NOT EXISTS checks_for_service
                 ON health_checks(service_id, checked_at);
         """)
+        # Databases created by CP-006 already have Services but no active column.
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(services)")}
+        if "active" not in columns:
+            connection.execute(
+                "ALTER TABLE services ADD COLUMN active INTEGER NOT NULL DEFAULT 1"
+            )
+            connection.commit()
         yield connection
     finally:
         connection.close()
@@ -69,4 +77,14 @@ def save_check(connection: sqlite3.Connection, check: HealthCheck) -> None:
             "VALUES (?, ?, ?, ?, ?)",
             (check.service_id, check.checked_at.isoformat(), int(check.success),
              check.status_code, check.failure_reason),
+        )
+
+
+def reconcile_active(connection: sqlite3.Connection, keys: set[str]) -> None:
+    """Update all saved active flags after an entirely valid configuration."""
+    with connection:
+        connection.execute("UPDATE services SET active = 0")
+        connection.executemany(
+            "UPDATE services SET active = 1 WHERE service_key = ?",
+            ((key,) for key in keys),
         )
