@@ -40,6 +40,42 @@ def observation(row):
     return "NEEDS REVIEW", ""
 
 
+def diagnosis(row):
+    """Describe evidence without claiming a root cause or public outage."""
+    status = row["status_code"]
+    if status == 403:
+        return "HTTP 403: request refused; access or request policy may need review."
+    if status == 429:
+        return "HTTP 429: rate limiting reported; review check frequency."
+    if status == 401:
+        return "HTTP 401: authentication is required or was refused."
+    if status is not None and 500 <= status <= 599:
+        return f"HTTP {status}: server or intermediary reported an error."
+    if status is not None:
+        return f"HTTP {status}: request did not receive a 2xx response."
+    if row["failure_reason"]:
+        return f"No HTTP response: {row['failure_reason']}."
+    return "No HTTP response; cause not recorded."
+
+
+def attention_signal(db, service_id):
+    """Return an attention label and evidence after three consecutive failed checks."""
+    checks = db.execute("""
+        SELECT checked_at, success, status_code, failure_reason
+        FROM health_checks WHERE service_id = ? ORDER BY id DESC LIMIT 3
+    """, (service_id,)).fetchall()
+    if len(checks) < 3 or any(check["success"] for check in checks):
+        return None
+    statuses = [check["status_code"] for check in checks]
+    if all(status == 403 for status in statuses):
+        label = "Repeated request refusal"
+    elif all(status == 429 for status in statuses):
+        label = "Repeated rate limiting"
+    else:
+        label = "Investigate recent checks"
+    return label, [(check["checked_at"], diagnosis(check)) for check in checks]
+
+
 def page(title, content):
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -71,10 +107,11 @@ def overview(db):
             parts.append("<p class='muted'>None</p></section>")
             continue
         parts.append("<div class='scroll'><table><thead><tr><th>Service</th><th>State</th>"
-                     "<th>Latest check</th><th>HTTP / reason</th><th>Checked at (UTC)</th>"
+                     "<th>Latest check</th><th>Attention</th><th>HTTP / reason</th><th>Checked at (UTC)</th>"
                      "</tr></thead><tbody>")
         for row in selected:
             result, note = observation(row)
+            signal = attention_signal(db, row["id"])
             state = "Active" if active else "Inactive"
             status = f"HTTP {row['status_code']}" if row["status_code"] is not None else "HTTP —"
             parts.append(
@@ -82,7 +119,9 @@ def overview(db):
                 esc(row["name"]) + "</a><br><small>" + esc(row["service_key"]) + "</small></td>" +
                 f"<td><span class='tag {'inactive' if not active else ''}'>{state}</span></td>" +
                 f"<td><span class='tag {'review' if result == 'NEEDS REVIEW' else ''}'>" + esc(result) +
-                "</span></td><td>" + esc(status if row["checked_at"] else "—") +
+                "</span></td><td>" +
+                ("<span class='tag review'>" + esc(signal[0]) + "</span>" if signal else "—") +
+                "</td><td>" + esc(status if row["checked_at"] else "—") +
                 ("<br><small>" + esc(note) + "</small>" if note else "") + "</td><td>" +
                 esc(row["checked_at"] or "—") + "</td></tr>"
             )
@@ -138,10 +177,19 @@ def detail(db, service_id, now=None):
              "<p><strong>State:</strong> " + state + " · <strong>Key:</strong> " +
              esc(service["service_key"]) + "</p><p><strong>URL:</strong> " +
              esc(service["url"]) + " · <strong>Check type:</strong> " +
-             esc(service["check_type"]) + "</p></section>" +
-             "<section class='panel'><h2>Last 7 days of observations</h2>" +
+             esc(service["check_type"]) + "</p></section>"]
+    signal = attention_signal(db, service_id)
+    if signal:
+        label, evidence = signal
+        parts.append("<section class='panel'><h2>" + esc(label) + "</h2>" +
+                     "<p>Three consecutive checks need review. This is not a confirmed outage. "
+                     "A passing check clears this signal; history remains.</p><ul>")
+        for checked_at, reason in evidence:
+            parts.append("<li>" + esc(checked_at) + ": " + esc(reason) + "</li>")
+        parts.append("</ul></section>")
+    parts.append("<section class='panel'><h2>Last 7 days of observations</h2>" +
              "<p class='muted'>Rolling 168 hours ending now (UTC). Counts describe HEARTBEAT checks, "
-             "not service uptime.</p>"]
+             "not service uptime.</p>")
     if totals["total"] == 0:
         parts.append("<p>No checks in the past 7 days.</p>")
     else:
