@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from src.dashboard import detail, make_handler, overview, seven_day_summary
+from src.dashboard import attention_signal, detail, make_handler, overview, seven_day_summary
 from src.storage import open_database
 
 
@@ -110,6 +110,61 @@ class TestDashboard(unittest.TestCase):
         page = self.view(detail, "abc", datetime(2026, 12, 24, tzinfo=timezone.utc))
         self.assertIn("No checks in the past 7 days", page)
         self.assertIn("2026-12-01T12:00:00+00:00", page)
+
+    def test_three_refusals_show_specific_attention_not_outage(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT INTO services VALUES (?, ?, ?, ?, ?, ?)",
+                       ("abc", "example", "Example", "https://example.org", "http", 1))
+            db.executemany("INSERT INTO health_checks "
+                           "(service_id, checked_at, success, status_code) VALUES ('abc', ?, 0, 403)",
+                           ((f"2026-12-24T12:0{i}:00+00:00",) for i in range(3)))
+        label, evidence = self.view(attention_signal, "abc")
+        self.assertEqual(label, "Repeated request refusal")
+        self.assertEqual(len(evidence), 3)
+        self.assertIn("access or request policy may need review", evidence[0][1])
+        self.assertIn("Repeated request refusal", self.view(overview))
+        page = self.view(detail, "abc")
+        self.assertIn("not a confirmed outage", page)
+
+    def test_rate_limit_and_mixed_failures_are_distinguished(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT INTO services VALUES (?, ?, ?, ?, ?, ?)",
+                       ("abc", "example", "Example", "https://example.org", "http", 1))
+            db.executemany("INSERT INTO health_checks "
+                           "(service_id, checked_at, success, status_code) VALUES ('abc', ?, 0, 429)",
+                           ((f"2026-12-24T12:0{i}:00+00:00",) for i in range(3)))
+        self.assertEqual(self.view(attention_signal, "abc")[0], "Repeated rate limiting")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT INTO health_checks "
+                       "(service_id, checked_at, success, status_code) "
+                       "VALUES ('abc', '2026-12-24T12:03:00+00:00', 0, 503)")
+        self.assertEqual(self.view(attention_signal, "abc")[0], "Investigate recent checks")
+        self.assertIn("server or intermediary reported an error", self.view(detail, "abc"))
+
+    def test_signal_clears_on_pass_but_history_remains(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT INTO services VALUES (?, ?, ?, ?, ?, ?)",
+                       ("abc", "example", "Example", "https://example.org", "http", 1))
+            db.executemany("INSERT INTO health_checks "
+                           "(service_id, checked_at, success, status_code, failure_reason) "
+                           "VALUES ('abc', ?, 0, NULL, 'timeout')",
+                           ((f"2026-12-24T12:0{i}:00+00:00",) for i in range(3)))
+        self.assertEqual(self.view(attention_signal, "abc")[0], "Investigate recent checks")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT INTO health_checks "
+                       "(service_id, checked_at, success, status_code) "
+                       "VALUES ('abc', '2026-12-24T12:03:00+00:00', 1, 200)")
+        self.assertIsNone(self.view(attention_signal, "abc"))
+        self.assertIn("Reason: timeout", self.view(detail, "abc"))
+
+    def test_two_failed_checks_are_not_enough(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT INTO services VALUES (?, ?, ?, ?, ?, ?)",
+                       ("abc", "example", "Example", "https://example.org", "http", 1))
+            db.executemany("INSERT INTO health_checks "
+                           "(service_id, checked_at, success, status_code) VALUES ('abc', ?, 0, 403)",
+                           ((f"2026-12-24T12:0{i}:00+00:00",) for i in range(2)))
+        self.assertIsNone(self.view(attention_signal, "abc"))
 
 
 if __name__ == "__main__":

@@ -126,3 +126,20 @@ When the terminal process stops or the laptop sleeps, checks pause; missed
 checks are not invented or replayed. Avoid running the scheduler and manual
 CLI checks simultaneously if you want a predictable check count. The
 dashboard stays read-only; refresh it to see newer observations.
+
+## Investigate repeated check failures
+
+The dashboard highlights a Service when its three most recent recorded checks
+all need review. Three HTTP 403 responses are labeled "Repeated request
+refusal"; three HTTP 429 responses are labeled "Repeated rate limiting";
+other combinations are labeled "Investigate recent checks." A passing check
+clears the current signal without deleting the earlier results. The detail
+page lists the timestamps and observed reasons for those three checks. HTTP
+401, 403, 429, and 5xx responses receive cautious explanations; DNS errors,
+timeouts, and connection errors retain their recorded reason.
+
+The signal does not confirm an outage or identify an exact root cause. For
+example, HTTP 403 means HEARTBEAT's request was refused, which may reflect
+access rules; it does not prove that public users cannot reach the Service.
+Check timestamps before acting on old observations, and refresh the browser
+after the scheduler records new checks.
