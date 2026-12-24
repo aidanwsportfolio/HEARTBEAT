@@ -2,12 +2,13 @@
 
 import argparse
 import html
+import json
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 
 STYLE = """
@@ -237,7 +238,32 @@ def detail(db, service_id, now=None):
 def make_handler(db_path):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            path = urlsplit(self.path).path
+            parsed = urlsplit(self.path)
+            path = parsed.path
+            is_api = path.startswith("/api/")
+            if is_api:
+                from src.api import route
+
+                try:
+                    if not db_path.exists():
+                        status, body = 503, {"error": "No database yet. Run the CLI first."}
+                    else:
+                        with closing(sqlite3.connect(
+                            db_path.resolve().as_uri() + "?mode=ro", uri=True
+                        )) as db:
+                            db.row_factory = sqlite3.Row
+                            status, body = route(db, path, parse_qs(
+                                parsed.query, keep_blank_values=True))
+                except sqlite3.Error:
+                    status, body = 500, {"error": "Cannot read HEARTBEAT database."}
+                data = json.dumps(body).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(data)
+                return
             try:
                 if db_path.exists():
                     # mode=ro prevents this page from changing check history.
